@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+option java_multiple_files = true;
+option java_package = "org.atividadepratica.corretora.gateway";
+
+service CustodyService {
+  // Validação síncrona de saldo
+  rpc ValidateBalance (BalanceRequest) returns (BalanceResponse);
+
+  // Streaming para notificar atualizações de saldo (Requisito do enunciado)
+  rpc StreamBalanceUpdates (BalanceRequest) returns (stream BalanceResponse);
+}
+
+message BalanceRequest {
+  string account_id = 1;
+  double amount_required = 2;
+  string asset = 3;
+}
+
+message BalanceResponse {
+  bool is_valid = 1;
+  double current_balance = 2;
+  string message = 3;
+}
