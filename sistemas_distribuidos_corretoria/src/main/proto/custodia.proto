@@ -1,13 +1,18 @@
 syntax = "proto3";
 
 option java_multiple_files = true;
-option java_package = "org.atividadepratica.corretora.gateway";
+option java_package = "org.atividadepratica.corretora.custody";
+option java_outer_classname = "CustodyProto";
 
 service CustodyService {
-  // Validação síncrona de saldo
+
+  // Validação de saldo (não altera saldo)
   rpc ValidateBalance (BalanceRequest) returns (BalanceResponse);
 
-  // Streaming para notificar atualizações de saldo (Requisito do enunciado)
+  // Consulta de saldo
+  rpc GetBalance (BalanceRequest) returns (BalanceResponse);
+
+  // Streaming de atualização de saldo
   rpc StreamBalanceUpdates (BalanceRequest) returns (stream BalanceResponse);
 }
 

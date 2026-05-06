@@ -4,47 +4,124 @@ import java.util.*;
 import java.util.concurrent.locks.ReentrantLock;
 
 public class OrderBook {
-    private final PriorityQueue<Order> buyOrders;
-    private final PriorityQueue<Order> sellOrders;
-    // REQUISITO: Garantir que o acesso ao livro seja thread-safe (Lock)
-    private final ReentrantLock lock = new ReentrantLock();
-    private double lastPrice = 0.0;
 
-    public OrderBook() {
-        // Ordena compras (maior preço primeiro) e vendas (menor preço primeiro)
-        this.buyOrders = new PriorityQueue<>((a, b) -> Double.compare(b.getPrice(), a.getPrice()));
-        this.sellOrders = new PriorityQueue<>(Comparator.comparingDouble(Order::getPrice));
-    }
+    private final Map<String, PriorityQueue<Order>> buyBooks = new HashMap<>();
+    private final Map<String, PriorityQueue<Order>> sellBooks = new HashMap<>();
+
+    private final ReentrantLock lock = new ReentrantLock();
+
+    private long sequence = 0; // controle FIFO global
+    private double lastPrice = 0;
 
     public void processNewOrder(Order order) {
-        lock.lock(); // Início da seção crítica: impede que duas threads alterem o livro juntas
+        lock.lock();
         try {
-            if (order.getType().equalsIgnoreCase("BUY")) matchOrder(order, sellOrders, buyOrders);
-            else matchOrder(order, buyOrders, sellOrders);
+            String asset = order.getAsset();
+
+            // garante que toda ordem tenha prioridade temporal
+            order.setTimestamp(sequence++);
+
+            buyBooks.putIfAbsent(asset,
+                    new PriorityQueue<>((a, b) -> {
+                        int priceCmp = Double.compare(b.getPrice(), a.getPrice());
+                        return priceCmp != 0 ? priceCmp : Long.compare(a.getTimestamp(), b.getTimestamp());
+                    }));
+
+            sellBooks.putIfAbsent(asset,
+                    new PriorityQueue<>((a, b) -> {
+                        int priceCmp = Double.compare(a.getPrice(), b.getPrice());
+                        return priceCmp != 0 ? priceCmp : Long.compare(a.getTimestamp(), b.getTimestamp());
+                    }));
+
+            PriorityQueue<Order> buys = buyBooks.get(asset);
+            PriorityQueue<Order> sells = sellBooks.get(asset);
+
+            if (order.getType().equalsIgnoreCase("BUY")) {
+                match(order, sells, buys);
+            } else {
+                match(order, buys, sells);
+            }
+
         } finally {
-            lock.unlock(); // Fim da seção crítica
+            lock.unlock();
         }
     }
 
-    private void matchOrder(Order newOrder, PriorityQueue<Order> opposites, PriorityQueue<Order> side) {
+    private void match(Order newOrder,
+                       PriorityQueue<Order> opposites,
+                       PriorityQueue<Order> sameSide) {
+
         while (!opposites.isEmpty() && newOrder.getQuantity() > 0) {
-            Order bestOpposite = opposites.peek();
-            // Verifica se o preço é compatível (ex: preço de compra >= preço de venda)
-            boolean canMatch = newOrder.getType().equals("BUY") ?
-                    newOrder.getPrice() >= bestOpposite.getPrice() :
-                    newOrder.getPrice() <= bestOpposite.getPrice();
 
-            if (canMatch) {
-                int qty = Math.min(newOrder.getQuantity(), bestOpposite.getQuantity());
-                newOrder.setQuantity(newOrder.getQuantity() - qty);
-                bestOpposite.setQuantity(bestOpposite.getQuantity() - qty);
-                this.lastPrice = bestOpposite.getPrice();
-                if (bestOpposite.getQuantity() == 0) opposites.poll();
-            } else break;
+            Order best = opposites.peek();
+
+            // 🔴 REGRA CRÍTICA: evitar self-trade
+            if (best.getCorretora().equals(newOrder.getCorretora())) {
+                // estratégia simples: ignora essa ordem
+                opposites.poll();
+                continue;
+            }
+
+            boolean canMatch =
+                    newOrder.getType().equals("BUY") ?
+                            newOrder.getPrice() >= best.getPrice() :
+                            newOrder.getPrice() <= best.getPrice();
+
+            if (!canMatch) break;
+
+            int tradedQty = Math.min(newOrder.getQuantity(), best.getQuantity());
+
+            newOrder.setQuantity(newOrder.getQuantity() - tradedQty);
+            best.setQuantity(best.getQuantity() - tradedQty);
+
+            lastPrice = best.getPrice();
+
+            String buyer = newOrder.getType().equals("BUY") ?
+                    newOrder.getCorretora() : best.getCorretora();
+
+            String seller = newOrder.getType().equals("SELL") ?
+                    newOrder.getCorretora() : best.getCorretora();
+
+            String aggressor = newOrder.getType();
+
+            System.out.println(
+                    "TRADE | ATIVO=" + newOrder.getAsset() +
+                            " | QTD=" + tradedQty +
+                            " | PRECO=" + lastPrice +
+                            " | BUYER=" + buyer +
+                            " | SELLER=" + seller +
+                            " | AGRESSOR=" + aggressor
+            );
+
+            if (best.getQuantity() == 0) {
+                opposites.poll();
+            }
         }
-        if (newOrder.getQuantity() > 0) side.add(newOrder);
+
+        if (newOrder.getQuantity() > 0) {
+            sameSide.add(newOrder);
+        }
     }
 
-    public String getStatus() { return "Preço: " + lastPrice + " | Compras: " + buyOrders.size() + " | Vendas: " + sellOrders.size(); }
-    public double getLastPrice() { return lastPrice; }
+    public String getStatus() {
+        return "LastPrice=" + lastPrice +
+                " | Books=" + buildBookSummary();
+    }
+
+    private String buildBookSummary() {
+        StringBuilder sb = new StringBuilder();
+
+        for (String asset : buyBooks.keySet()) {
+            sb.append("\n[").append(asset).append("] ");
+
+            sb.append("BUY=").append(buyBooks.get(asset).size());
+            sb.append(" SELL=").append(sellBooks.get(asset).size());
+        }
+
+        return sb.toString();
+    }
+
+    public double getLastPrice() {
+        return lastPrice;
+    }
 }

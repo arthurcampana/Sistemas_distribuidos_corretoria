@@ -36,15 +36,25 @@ public class BrokerHandler implements Runnable {
     private void parseAndSend(String data) {
         try {
             String[] p = data.split(";");
-            if (p.length == 4 && marketService != null) {
-                Order order = new Order(p[0], p[1], Integer.parseInt(p[2]), Double.parseDouble(p[3]));
 
-                // Envia para o Core processar no Livro de Ofertas
+            // 🔴 agora são 5 campos
+            if (p.length == 5 && marketService != null) {
+
+                Order order = new Order(
+                        p[0], // corretora
+                        p[1], // ativo
+                        p[2], // tipo
+                        Integer.parseInt(p[3]),
+                        Double.parseDouble(p[4])
+                );
+
                 marketService.sendOrder(order);
-                System.out.println("[Gateway] Ordem despachada para o Core.");
+
+                System.out.println("[Gateway] Ordem enviada: " + order);
             }
+
         } catch (Exception e) {
-            System.err.println("Erro ao processar/enviar ordem: " + e.getMessage());
+            System.err.println("Erro ao processar: " + e.getMessage());
         }
     }
 }

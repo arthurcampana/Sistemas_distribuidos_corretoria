@@ -2,40 +2,34 @@ package org.atividadepratica.corretora.gateway;
 
 import java.io.PrintWriter;
 import java.net.Socket;
+import java.util.Locale;
 import java.util.Random;
 
 public class SimuladorCorretora {
-    public static void main(String[] args) {
-        String host = "localhost";
-        int porta = 5000;
 
-        try (Socket socket = new Socket(host, porta);
-             PrintWriter out = new PrintWriter(socket.getOutputStream(), true)) {
+    public static void main(String[] args) throws Exception {
 
-            System.out.println("Corretora conectada ao Gateway na porta " + porta);
+        Socket socket = new Socket("localhost", 5000);
+        PrintWriter out = new PrintWriter(socket.getOutputStream(), true);
 
-            String[] ativos = {"BTC", "ETH", "VALE3", "PETR4"};
-            Random random = new Random();
+        Random r = new Random();
+        String[] ativos = {"BTC", "ETH", "VALE3", "PETR4"};
 
-            // Simula o envio de 20 ordens aleatórias
-            for (int i = 0; i < 20; i++) {
-                String ativo = ativos[random.nextInt(ativos.length)];
-                String tipo = random.nextBoolean() ? "BUY" : "SELL";
-                int quantidade = random.nextInt(10) + 1;
-                double preco = 50.0 + (random.nextDouble() * 100.0);
+        for (int i = 0; i < 20; i++) {
 
-                // Formato esperado pelo seu Gateway: Ativo;Tipo;Quantidade;Preço
-                String mensagem = String.format("%s;%s;%d;%.2f", ativo, tipo, quantidade, preco);
+            String corretora = "CORR_" + (r.nextInt(5) + 1);
+            String ativo = ativos[r.nextInt(ativos.length)];
+            String tipo = r.nextBoolean() ? "BUY" : "SELL";
+            int qtd = r.nextInt(10) + 1;
+            double preco = 10 + r.nextDouble() * 20;
 
-                out.println(mensagem.replace(",", ".")); // Garante ponto decimal
-                System.out.println("Enviado para Gateway: " + mensagem);
+            String msg = String.format(Locale.US,
+                    "%s;%s;%s;%d;%.2f",
+                    corretora, ativo, tipo, qtd, preco);
 
-                // Pausa curta para simular fluxo contínuo
-                Thread.sleep(800);
-            }
+            out.println(msg);
 
-        } catch (Exception e) {
-            System.err.println("Erro ao simular envio de ordens: " + e.getMessage());
+            Thread.sleep(300);
         }
     }
 }

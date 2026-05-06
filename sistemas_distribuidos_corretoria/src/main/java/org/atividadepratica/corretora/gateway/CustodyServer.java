@@ -3,58 +3,130 @@ package org.atividadepratica.corretora.gateway;
 import io.grpc.Server;
 import io.grpc.ServerBuilder;
 import io.grpc.stub.StreamObserver;
+import org.atividadepratica.corretora.custody.BalanceRequest;
+import org.atividadepratica.corretora.custody.BalanceResponse;
+import org.atividadepratica.corretora.custody.CustodyServiceGrpc;
 
-import java.util.Random;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class CustodyServer {
+
     public static void main(String[] args) throws Exception {
         Server server = ServerBuilder.forPort(9090)
                 .addService(new CustodyServiceImpl())
                 .build();
 
-        System.out.println("Módulo 3: Custódia gRPC Online (Porta 9090)...");
+        System.out.println("CUSTÓDIA gRPC ONLINE (9090)");
         server.start();
         server.awaitTermination();
     }
 
     static class CustodyServiceImpl extends CustodyServiceGrpc.CustodyServiceImplBase {
 
-        /** Validação síncrona (Unary RPC) */
+        private final Map<String, Double> saldos = new ConcurrentHashMap<>();
+
+        public CustodyServiceImpl() {
+            saldos.put("CORR_1", 10000.0);
+            saldos.put("CORR_2", 10000.0);
+            saldos.put("CORR_3", 10000.0);
+            saldos.put("CORR_4", 10000.0);
+            saldos.put("CORR_5", 10000.0);
+        }
+
+        // =============================
+        // CONSULTA DE SALDO
+        // =============================
         @Override
-        public void validateBalance(BalanceRequest req, StreamObserver<BalanceResponse> responseObserver) {
-            // Cria um gerador de números aleatórios
-            Random random = new Random();
+        public void getBalance(BalanceRequest request,
+                               StreamObserver<BalanceResponse> responseObserver) {
 
-            // Gera um saldo aleatório entre 0 e 150.000
-            double saldoAleatorio = random.nextDouble() * 300.0;
+            String account = request.getAccountId();
+            double saldo = saldos.getOrDefault(account, 0.0);
 
-            // A regra de negócio: verifica se o saldo gerado cobre o valor da ordem
-            boolean valid = saldoAleatorio >= req.getAmountRequired();
-
-            BalanceResponse res = BalanceResponse.newBuilder()
-                    .setIsValid(valid)
-                    .setCurrentBalance(saldoAleatorio)
-                    .setMessage(valid ? "Autorizado (Saldo: " + String.format("%.2f", saldoAleatorio) + ")"
-                            : "Saldo Insuficiente (Necessário: " + String.format("%.2f", req.getAmountRequired()) + ")")
+            BalanceResponse response = BalanceResponse.newBuilder()
+                    .setIsValid(true)
+                    .setCurrentBalance(saldo)
+                    .setMessage("Saldo atual")
                     .build();
 
-            // Envia a resposta para o Core (Módulo 2)
-            responseObserver.onNext(res);
+            responseObserver.onNext(response);
             responseObserver.onCompleted();
         }
 
-        /** FUNÇÃO: Notificação de saldo via Streaming */
+        // =============================
+        // VALIDAÇÃO (SEM ALTERAR SALDO)
+        // =============================
         @Override
-        public void streamBalanceUpdates(BalanceRequest req, StreamObserver<BalanceResponse> responseObserver) {
-            // Simula o envio de atualizações contínuas para o Broker
-            BalanceResponse update = BalanceResponse.newBuilder()
-                    .setMessage("Atualização de saldo liquidada")
-                    .setIsValid(true)
+        public void validateBalance(BalanceRequest req,
+                                    StreamObserver<BalanceResponse> resp) {
+
+            String user = req.getAccountId();
+            double precisa = req.getAmountRequired();
+            double saldo = saldos.getOrDefault(user, 0.0);
+
+            boolean ok = saldo >= precisa;
+
+            BalanceResponse r = BalanceResponse.newBuilder()
+                    .setIsValid(ok)
+                    .setCurrentBalance(saldo)
+                    .setMessage(ok ? "OK" : "SALDO_INSUFICIENTE")
                     .build();
 
-            responseObserver.onNext(update); // Envia mensagem pelo stream
-            // Em um sistema real, o onCompleted() não seria chamado imediatamente
-            responseObserver.onCompleted();
+            resp.onNext(r);
+            resp.onCompleted();
+        }
+
+        // =============================
+        // APLICA TRADE (ÚNICO LUGAR QUE ALTERA SALDO)
+        // =============================
+        public void applyTrade(String buyer, String seller, double total) {
+
+            saldos.put(buyer, saldos.getOrDefault(buyer, 0.0) - total);
+            saldos.put(seller, saldos.getOrDefault(seller, 0.0) + total);
+
+            System.out.println("[CUSTODY] " + buyer + " pagou " + total + " para " + seller);
+
+            printAllBalances();
+        }
+
+        // =============================
+        // STREAM
+        // =============================
+        @Override
+        public void streamBalanceUpdates(BalanceRequest req,
+                                         StreamObserver<BalanceResponse> resp) {
+
+            new Thread(() -> {
+                try {
+                    String user = req.getAccountId();
+
+                    while (true) {
+                        double saldo = saldos.getOrDefault(user, 0.0);
+
+                        BalanceResponse r = BalanceResponse.newBuilder()
+                                .setIsValid(true)
+                                .setCurrentBalance(saldo)
+                                .setMessage("UPDATE saldo=" + saldo)
+                                .build();
+
+                        resp.onNext(r);
+                        Thread.sleep(2000);
+                    }
+
+                } catch (Exception e) {
+                    resp.onError(e);
+                }
+            }).start();
+        }
+
+        // =============================
+        // DEBUG
+        // =============================
+        private void printAllBalances() {
+            System.out.println("==== SALDOS ====");
+            saldos.forEach((k, v) -> System.out.println(k + " → " + v));
+            System.out.println("================\n");
         }
     }
 }
