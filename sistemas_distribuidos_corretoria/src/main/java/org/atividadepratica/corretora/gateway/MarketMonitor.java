@@ -4,15 +4,10 @@ import java.rmi.Remote;
 import java.rmi.RemoteException;
 
 public interface MarketMonitor extends Remote {
-    /**
-     * Método usado pelo Gateway para enviar ordens ao Core.
-     * Deve estar na interface para ser visível via RMI.
-     */
+    // Método chamado pelo Gateway para enviar uma ordem recebida via Socket para o Core
     void sendOrder(Order order) throws RemoteException;
 
-    /** Consulta o resumo do mercado (Preço e Volume) */
+    // Métodos para monitoramento externo do livro de ofertas
     String getMarketSummary() throws RemoteException;
-
-    /** Consulta a última cotação de um ativo específico */
     double getLastPrice(String asset) throws RemoteException;
 }

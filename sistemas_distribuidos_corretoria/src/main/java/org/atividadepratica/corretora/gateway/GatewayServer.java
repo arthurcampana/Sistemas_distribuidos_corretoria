@@ -7,19 +7,19 @@ import java.util.concurrent.Executors;
 
 public class GatewayServer {
     public static void main(String[] args) {
-        // REQUISITO: Multithreading para tratar conexões em paralelo
-        // O CachedThreadPool cria threads conforme a demanda de novas corretoras
+        // ExecutorService gerencia um pool de threads dinâmico.
+        // Cumpre o requisito de multithreading para conexões simultâneas.
         ExecutorService executor = Executors.newCachedThreadPool();
 
         try (ServerSocket server = new ServerSocket(5000)) {
-            System.out.println("Módulo 1: Gateway TCP (Porta 5000) Online...");
+            System.out.println("Módulo 1: Gateway TCP Online (Porta 5000)");
 
             while (true) {
-                // Aguarda nova conexão de corretora (Módulo de simulação)
+                // Bloqueia até que uma corretora se conecte na porta 5000
                 Socket client = server.accept();
-                System.out.println("Conexão recebida de: " + client.getInetAddress());
 
-                // REQUISITO: Recebimento assíncrono (cada corretora em uma thread)
+                // Delega o processamento da conexão para uma nova thread (BrokerHandler)
+                // permitindo que o servidor volte imediatamente a aceitar novas conexões.
                 executor.execute(new BrokerHandler(client));
             }
         } catch (Exception e) {

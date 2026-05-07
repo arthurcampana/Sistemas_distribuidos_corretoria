@@ -3,130 +3,69 @@ package org.atividadepratica.corretora.gateway;
 import io.grpc.Server;
 import io.grpc.ServerBuilder;
 import io.grpc.stub.StreamObserver;
-import org.atividadepratica.corretora.custody.BalanceRequest;
-import org.atividadepratica.corretora.custody.BalanceResponse;
-import org.atividadepratica.corretora.custody.CustodyServiceGrpc;
-
+import org.atividadepratica.corretora.custody.*;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class CustodyServer {
-
     public static void main(String[] args) throws Exception {
+        // Inicializa o servidor gRPC
         Server server = ServerBuilder.forPort(9090)
                 .addService(new CustodyServiceImpl())
                 .build();
-
         System.out.println("CUSTÓDIA gRPC ONLINE (9090)");
         server.start();
         server.awaitTermination();
     }
 
     static class CustodyServiceImpl extends CustodyServiceGrpc.CustodyServiceImplBase {
-
+        // ConcurrentHashMap garante acesso seguro por múltiplas threads simultâneas
         private final Map<String, Double> saldos = new ConcurrentHashMap<>();
 
         public CustodyServiceImpl() {
-            saldos.put("CORR_1", 10000.0);
-            saldos.put("CORR_2", 10000.0);
-            saldos.put("CORR_3", 10000.0);
-            saldos.put("CORR_4", 10000.0);
-            saldos.put("CORR_5", 10000.0);
+            // Inicializa as corretoras do teste com saldo fixo
+            for (int i = 1; i <= 5; i++) saldos.put("CORR_" + i, 15000.0);
+            exibirSaldos("SALDO INICIAL");
         }
 
-        // =============================
-        // CONSULTA DE SALDO
-        // =============================
+        // Valida se há saldo, mas não efetua débito da conta
         @Override
-        public void getBalance(BalanceRequest request,
-                               StreamObserver<BalanceResponse> responseObserver) {
+        public void validateBalance(BalanceRequest req, StreamObserver<BalanceResponse> resp) {
+            double saldoAtual = saldos.getOrDefault(req.getAccountId(), 0.0);
+            boolean ok = saldoAtual >= req.getAmountRequired();
 
-            String account = request.getAccountId();
-            double saldo = saldos.getOrDefault(account, 0.0);
-
-            BalanceResponse response = BalanceResponse.newBuilder()
-                    .setIsValid(true)
-                    .setCurrentBalance(saldo)
-                    .setMessage("Saldo atual")
-                    .build();
-
-            responseObserver.onNext(response);
-            responseObserver.onCompleted();
-        }
-
-        // =============================
-        // VALIDAÇÃO (SEM ALTERAR SALDO)
-        // =============================
-        @Override
-        public void validateBalance(BalanceRequest req,
-                                    StreamObserver<BalanceResponse> resp) {
-
-            String user = req.getAccountId();
-            double precisa = req.getAmountRequired();
-            double saldo = saldos.getOrDefault(user, 0.0);
-
-            boolean ok = saldo >= precisa;
-
-            BalanceResponse r = BalanceResponse.newBuilder()
+            resp.onNext(BalanceResponse.newBuilder()
                     .setIsValid(ok)
-                    .setCurrentBalance(saldo)
-                    .setMessage(ok ? "OK" : "SALDO_INSUFICIENTE")
-                    .build();
-
-            resp.onNext(r);
+                    .setCurrentBalance(saldoAtual)
+                    .build());
             resp.onCompleted();
         }
 
-        // =============================
-        // APLICA TRADE (ÚNICO LUGAR QUE ALTERA SALDO)
-        // =============================
-        public void applyTrade(String buyer, String seller, double total) {
-
-            saldos.put(buyer, saldos.getOrDefault(buyer, 0.0) - total);
-            saldos.put(seller, saldos.getOrDefault(seller, 0.0) + total);
-
-            System.out.println("[CUSTODY] " + buyer + " pagou " + total + " para " + seller);
-
-            printAllBalances();
-        }
-
-        // =============================
-        // STREAM
-        // =============================
+        // Realiza o débito e crédito entre as contas após o cruzamento no Core
         @Override
-        public void streamBalanceUpdates(BalanceRequest req,
-                                         StreamObserver<BalanceResponse> resp) {
+        public void settleTrade(TradeRequest req, StreamObserver<TradeResponse> resp) {
+            String buyer = req.getBuyerId();
+            String seller = req.getSellerId();
+            double value = req.getTotalValue();
 
-            new Thread(() -> {
-                try {
-                    String user = req.getAccountId();
+            double saldoBuyer = saldos.getOrDefault(buyer, 0.0);
+            double saldoSeller = saldos.getOrDefault(seller, 0.0);
 
-                    while (true) {
-                        double saldo = saldos.getOrDefault(user, 0.0);
+            // Atualiza os saldos no mapa em memória
+            saldos.put(buyer, saldoBuyer - value);
+            saldos.put(seller, saldoSeller + value);
 
-                        BalanceResponse r = BalanceResponse.newBuilder()
-                                .setIsValid(true)
-                                .setCurrentBalance(saldo)
-                                .setMessage("UPDATE saldo=" + saldo)
-                                .build();
+            resp.onNext(TradeResponse.newBuilder().setSuccess(true).build());
+            resp.onCompleted();
 
-                        resp.onNext(r);
-                        Thread.sleep(2000);
-                    }
-
-                } catch (Exception e) {
-                    resp.onError(e);
-                }
-            }).start();
+            exibirSaldos("PÓS-TRADE: " + buyer + " transferiu R$" + String.format("%.2f", value) + " para " + seller);
         }
 
-        // =============================
-        // DEBUG
-        // =============================
-        private void printAllBalances() {
-            System.out.println("==== SALDOS ====");
-            saldos.forEach((k, v) -> System.out.println(k + " → " + v));
-            System.out.println("================\n");
+        // Exibe a tabela formatada no console do servidor de Custódia
+        private void exibirSaldos(String label) {
+            System.out.println("\n--- " + label + " ---");
+            saldos.forEach((k, v) -> System.out.printf("%s: R$ %.2f\n", k, v));
+            System.out.println("--------------------------------\n");
         }
     }
 }

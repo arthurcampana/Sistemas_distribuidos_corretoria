@@ -4,44 +4,56 @@ import java.rmi.RemoteException;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
 import java.rmi.server.UnicastRemoteObject;
+import org.atividadepratica.corretora.custody.BalanceResponse;
 
 public class CoreServer extends UnicastRemoteObject implements MarketMonitor {
-
-    private final OrderBook book = new OrderBook();
     private final CustodyClient custody = new CustodyClient();
+    private final OrderBook book = new OrderBook(custody);
+
+    // Variável para controlar se o sistema deve processar ordens ou parar
+    private boolean sistemaOperacional = true;
 
     protected CoreServer() throws Exception { super(); }
 
     @Override
-    public void sendOrder(Order order) {
+    public synchronized void sendOrder(Order order) throws RemoteException {
+        if (!sistemaOperacional) return;
 
-        System.out.println("[CORE] Recebida ordem: " + order);
+        try {
+            // CORREÇÃO AQUI: Se for Venda, aceita direto (já que não temos controle de carteira de ativos)
+            if (order.getType().equalsIgnoreCase("SELL")) {
+                System.out.printf("[CORE] Ordem de VENDA recebida de %s .\n", order.getCorretora());
+                book.processNewOrder(order);
+                return;
+            }
 
-        // (opcional) iniciar stream uma vez
-        // custody.iniciarStream(order);
+            // Se for Compra, continua fazendo a validação financeira normalmente
+            BalanceResponse res = custody.validarComDetalhes(order);
 
-        if (!custody.validar(order)) {
-            System.out.println("[CORE] Ordem rejeitada: Saldo insuficiente.");
-            return;
+            if (res.getIsValid()) {
+                System.out.printf("[CORE] Saldo VALIDADO para %s. Saldo: R$ %.2f\n", order.getCorretora(), res.getCurrentBalance());
+                book.processNewOrder(order);
+            } else {
+                System.out.printf("[CORE] Ordem REJEITADA: Saldo insuficiente para %s\n", order.getCorretora());
+            }
+        } catch (Exception e) {
+            this.sistemaOperacional = false;
+            System.err.println("[CRÍTICO] Conexão com Custódia perdida.");
         }
-
-        book.processNewOrder(order);
     }
 
-    @Override
-    public String getMarketSummary() {
-        return book.getStatus();
-    }
+    @Override public String getMarketSummary() { return book.getStatus(); }
+    @Override public double getLastPrice(String asset) { return book.getLastPrice(); }
 
-    @Override
-    public double getLastPrice(String asset) throws RemoteException {
-        return 0;
-    }
-
-    public static void main(String[] args) throws Exception {
-        CoreServer server = new CoreServer();
-        Registry registry = LocateRegistry.createRegistry(1099);
-        registry.rebind("MarketService", server);
-        System.out.println("CORE ONLINE (RMI 1099)");
+    public static void main(String[] args) {
+        try {
+            CoreServer server = new CoreServer();
+            // Cria e registra o servidor RMI na porta 1099
+            Registry registry = LocateRegistry.createRegistry(1099);
+            registry.rebind("MarketService", server);
+            System.out.println("CORE ONLINE (RMI 1099)");
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
     }
 }
